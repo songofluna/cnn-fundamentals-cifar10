@@ -1,5 +1,8 @@
 # CNN Fundamentals on CIFAR-10
-
+<p align="center">
+  <b>한국어</b> |
+  <a href="README_EN.md">English</a>
+</p>
 <p align="center">
   <img src="results/figures/hero.png" width="900">
 </p>

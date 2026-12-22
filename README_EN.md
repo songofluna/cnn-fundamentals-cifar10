@@ -2,25 +2,19 @@
 
 [한국어](README.md) · **English**
 
-## 1. Feature Maps
+## Overview
 
-All four images below came from a single photograph of a ship in CIFAR-10. Only the filter changed.
+I wanted to build a CNN and see how different filters respond to the same image by visualizing their feature maps.
 
-![Four of the feature maps produced by randomly initialized filters on one ship image](results/figures/random_feature_maps.png?v=2)
+I split the project into two notebooks. In the [first notebook](notebooks/01_convolution_mechanics.ipynb), I applied convolution and pooling to CIFAR-10 images and checked my own calculations against PyTorch’s outputs. In the [second notebook](notebooks/02_cnn_training.ipynb), I built and trained a small CNN to classify CIFAR-10 images, then visualized eight feature maps from its first layer.
 
-The bright patch at the upper left of the ship in the first map is almost black in the fourth. In the third, the outline of the ship against the water is quite sharp. At this point, the network hadn't seen a single training step.
+Working through the calculations helped me understand how a single filter combines all three RGB channels into one feature map. On the same input image, some filters picked up fine outlines while others responded across wider areas.
 
-I wanted to see what happens to an image as it passes through convolution and pooling. In the [first notebook](notebooks/01_convolution_mechanics.ipynb), I worked out one entry of a feature map by hand. In the [second](notebooks/02_cnn_training.ipynb), I trained a small CNN and looked at the output of its first layer.
+## 1. Convolution & Pooling
 
-## 2. Convolution
+### Convolution
 
-Each CIFAR-10 image is 32 pixels wide and 32 pixels tall. Splitting it into red, green and blue channels gives three arrays of the same size. Here’s the first image in the training set. In the three panels on the right, yellow indicates higher values within each channel.
-
-![The original frog image and the intensities in its red, green and blue channels](results/figures/rgb_channels.png?v=2)
-
-Applying eight 3 × 3 filters to an RGB image gives eight feature maps. **How does one filter turn three input channels into a single map?**
-
-I took a 3 × 3 patch from the top left of an image. Each channel contributes nine values, for a total of 27. The weights of the first filter, `conv.weight[0]`, have exactly the same shape as the patch, `(3, 3, 3)`.
+I [split a 32 × 32 CIFAR-10 image into its RGB channels](results/figures/rgb_channels.png) and calculated the top-left entry of the first feature map. A 3 × 3 filter uses nine values from each channel, for a total of 27. I multiplied each value by its corresponding weight, summed the products and added the bias. The result matched the output of `nn.Conv2d`.
 
 ```python
 conv = nn.Conv2d(3, 8, kernel_size=3)
@@ -31,37 +25,25 @@ manual_output = (input_patch * conv.weight[0]).sum() + conv.bias[0]
 torch.testing.assert_close(manual_output, output[0, 0, 0, 0])
 ```
 
-I multiplied each value by its corresponding weight, summed all 27 products and added the bias once. In the saved run, my calculation and the PyTorch output both came to `0.0743` to four decimal places. The images are shuffled and the weights are randomly initialized, so the number changes between runs.
+With a stride of one and no padding, each filter produces a 30 × 30 feature map. The figure shows four of the eight maps I obtained by applying randomly initialized filters to a photograph of a ship.
 
-Moving the filter one pixel to the right fills the next entry. A filter three pixels wide fits in 30 positions across a row of 32 pixels. The same holds vertically, so each filter produces a 30 × 30 map. The four pictures of the ship at the top are the first four of eight such maps.
+![Four feature maps from randomly initialized filters applied to the same ship image](results/figures/random_feature_maps.png?v=2)
 
-## 3. Edge Detection
+To see how the weights affect the output, I also built a vertical edge filter. For each 3 × 3 patch in the red channel, I subtracted the sum of the right column from the sum of the left. The response was largest in magnitude where the intensity changed sharply from left to right.
 
-What kind of filter would pick out an edge? I took just the red channel of the frog image and filled the three columns of a filter with 1, 0 and −1, from left to right.
+[Example calculation](results/figures/hero.png) · [Edge detection results](results/figures/edge_detection.png)
 
-![A 3 × 3 patch of the frog image, the vertical edge filter and their elementwise product](results/figures/hero.png?v=2)
+### Pooling
 
-The patch above gave the strongest response in absolute value. The left column sums to 206 + 173 + 160 = 539 and the right to 71 + 33 + 53 = 157. The zeros in the filter cancel out the middle column. Since `ToTensor()` divides each pixel value by 255, the output here is (539 − 157) / 255 ≈ 1.4980.
+I applied 2 × 2 max pooling and average pooling to the same feature map. Max pooling keeps the largest of the four values in each window. Average pooling takes their mean.
 
-![The red channel and the response of the vertical edge filter](results/figures/edge_detection.png?v=2)
+![The original feature map alongside the results of max pooling and average pooling](results/figures/pooling_comparison.png?v=2)
 
-Where the column sums are similar, the output is close to zero. Where the intensity changes sharply from left to right, the response is large in magnitude. Some edges look bright and others dark because the sign depends on which side is brighter.
+With a stride of two, both operations reduced the spatial dimensions from 30 × 30 to 15 × 15. The number of channels stayed at eight because pooling acts on each channel independently.
 
-## 4. Pooling
+## 2. CNN Implementation
 
-Back to the first feature map of the ship. If we keep just one number from each 2 × 2 window, which number should we keep?
-
-Take a window with values 0, 0, 0 and 4. Max pooling returns 4 and average pooling returns 1. The difference is particularly clear when just one position has a strong response. Either way, we lose track of which of the four positions held the 4.
-
-![Max pooling and average pooling applied to the same feature map](results/figures/pooling_comparison.png?v=2)
-
-The panels are drawn at the same size, but the map on the left is 30 × 30 and the other two are 15 × 15. I used a stride of two and pooled each map separately, so all eight channels remain.
-
-## 5. BasicCNN
-
-This time I let the model learn the filter weights. I stacked two blocks of convolution, ReLU and max pooling, then added a linear layer to produce a score for each of the ten classes.
-
-Earlier, a 3 × 3 filter reduced a 32 × 32 image to 30 × 30. Here I added a one-pixel border of zeros around the input of each convolution to preserve its spatial dimensions. Only the pooling layers halve the height and width.
+I implemented `BasicCNN` in PyTorch using two blocks of convolution, ReLU and max pooling. I used one pixel of padding in each convolution so that only the pooling layers halved the height and width. I flattened the final 32 × 8 × 8 output into a vector of 2,048 values and passed it through a linear layer to get a score for each of the ten classes.
 
 | Layer | Output per image | Parameters |
 | --- | ---: | ---: |
@@ -71,43 +53,35 @@ Earlier, a 3 × 3 filter reduced a 32 × 32 image to 30 × 30. Here I added a on
 | Max Pooling | 32 × 8 × 8 | 0 |
 | Flatten + Linear | 10 | 20,490 |
 
-The first layer produces 16 × 32 × 32 = 16,384 values with just 448 trainable parameters. Moving a filter across an image means **reusing the same weights at every position**. The final linear layer accounts for about 80% of the model’s 25,578 parameters. Each of its 2,048 inputs has a separate weight for each of the ten outputs.
+The first convolution produces 16,384 values with just 448 trainable parameters because each filter reuses its weights at every position. The final linear layer accounts for about 80% of the model’s 25,578 parameters.
 
-## 6. Training
+## 3. Results
 
-I split the 50,000 training images into 45,000 for training and 5,000 for validation. I scaled the RGB values to [−1, 1] and used no data augmentation. I trained the network for 20 epochs with cross-entropy loss, SGD, a learning rate of 0.01 and a batch size of 128.
+### Image Classification
+
+I split the 50,000 CIFAR-10 training images into 45,000 for training and 5,000 for validation. I scaled the RGB values to [−1, 1] and used no data augmentation. I trained the model for 20 epochs using cross-entropy loss, SGD, a batch size of 128 and a learning rate of 0.01.
 
 ![Training and validation accuracy over 20 epochs](results/figures/training_accuracy.png?v=2)
 
-Validation accuracy rose from 32.98% after one epoch to 53.82% after ten. It peaked at 59.28% in epoch 19 and slipped to 58.44% in epoch 20. That works out to 42 fewer correct predictions on the 5,000 validation images. Training accuracy also fell over that last epoch, from 62.34% to 61.55%.
+Validation accuracy peaked at 59.28% in epoch 19. I used the model at the end of epoch 20 for testing. It correctly classified 5,919 of the 10,000 images, with **59.19% test accuracy** and a test loss of 1.1538.
 
-I didn’t save a checkpoint at epoch 19. I evaluated the model from the end of epoch 20 on the test set. It got 5,919 of the 10,000 images right, for **59.19% test accuracy** and a test loss of 1.1538.
+[Loss curves](results/figures/training_loss.png) · [Metrics by epoch](results/training_history.csv) · [Misclassified examples](results/figures/misclassified_examples.png)
 
-[Loss curves](results/figures/training_loss.png) · [Metrics by epoch](results/training_history.csv)
+### Feature Map Visualization
 
-## 7. Learned Feature Maps
+I passed a cat image through the trained CNN and plotted eight of the sixteen feature maps immediately after the first convolution and ReLU.
 
-I passed the first test image, a cat, through the trained CNN. Here are eight of the sixteen maps after the first convolution and ReLU, just before pooling.
+![Eight feature maps from the first layer of the trained CNN for a single cat image](results/figures/learned_feature_maps.png?v=2)
 
-![Eight feature maps from the first block of the trained CNN for a single cat image](results/figures/learned_feature_maps.png?v=2)
-
-Thin lines stand out in map 2, while a broad region at the lower right lights up in map 5. Each panel has its own intensity scale, so I looked at where the responses stood out within each map.
-
-Even the untrained filters picked up outlines in the ship image. Seeing an outline alone tells us little about the effect of training. To isolate that effect, I’d need to pass the same image through the same model before and after training and compare the outputs at the same point in the network.
-
-Finally, I went through the test set in order and collected the first eight mistakes.
-
-![True and predicted classes for the first eight misclassified test images](results/figures/misclassified_examples.png?v=2)
-
-The first and seventh images both show airplanes. The model called one a ship and the other a deer. To find out which class it most often confuses with airplanes, I’d need to tally the predictions across all airplane images in the test set.
+Map 2 traced the cat’s outline in thin lines, while map 5 showed a broad response in the lower right. Each map has its own intensity scale, so I compared where the filters responded within the image.
 
 ## Run
 
-From the repository root, run the following commands.
+Run these commands from the repository root.
 
 ```bash
 python -m pip install -r requirements.txt
 jupyter notebook
 ```
 
-[01 · Convolution and pooling](notebooks/01_convolution_mechanics.ipynb) and [02 · Training and classification](notebooks/02_cnn_training.ipynb) run independently. The first run downloads CIFAR-10 to `data/`. Rerunning a notebook overwrites its figures and any training history it generates in `results/`.
+The notebooks run independently. The first run downloads CIFAR-10 to `data/`. Rerunning a notebook overwrites its figures and any training history it generates in `results/`.
